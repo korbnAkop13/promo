@@ -1,0 +1,166 @@
+{% extends "admin/change_list.html" %}
+{% load i18n admin_urls %}
+
+{% block result_list %}
+
+    <div style="
+        background: #1f2937;
+        color: white;
+        padding: 20px;
+        margin-bottom: 20px;
+        border-radius: 8px;
+        border: 1px solid #374151;
+        box-shadow: 0 4px 6px rgba(0, 0, 0, 0.3);
+    ">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+            <h2 style="margin: 0; font-size: 16px; color: #9ca3af; text-transform: uppercase; letter-spacing: 1px;">
+                ⚡ Сканер (Авто-обновление)
+            </h2>
+            <span id="scan-status" style="font-weight: bold; font-size: 14px;">Готов к работе</span>
+        </div>
+
+        <div id="scan-container">
+            {% csrf_token %}
+
+            <input type="text"
+                   id="quick-code-input"
+                   placeholder="> Наведите сканер сюда..."
+                   autofocus
+                   autocomplete="off"
+                   style="
+                       width: 100%;
+                       padding: 15px;
+                       font-size: 24px;
+                       font-family: monospace;
+                       background: #111827;
+                       border: 2px solid #3b82f6;
+                       color: #10b981;
+                       border-radius: 6px;
+                       outline: none;
+                   ">
+        </div>
+
+        <p style="margin-top: 8px; color: #6b7280; font-size: 12px; font-family: monospace;">
+            * Таблица обновится автоматически после сканирования.
+        </p>
+    </div>
+
+    <script>
+    document.addEventListener("DOMContentLoaded", function() {
+
+        // 1. Главная функция инициализации (Подключение "мозгов")
+        function initScannerLogic() {
+            const inputField = document.getElementById('quick-code-input');
+            const statusLabel = document.getElementById('scan-status');
+
+            if (!inputField) return; // Защита от ошибок
+
+            // Ставим фокус (курсор) в поле
+            inputField.focus();
+
+            // Удаляем старые слушатели (чтобы не дублировались), клонируя элемент
+            // Это трюк JS для сброса слушателей
+            const newInput = inputField.cloneNode(true);
+            inputField.parentNode.replaceChild(newInput, inputField);
+
+            // Вешаем слушатель на "новое" поле
+            newInput.addEventListener('keydown', function(event) {
+                if (event.key === 'Enter') {
+                    event.preventDefault();
+                    handleScan(newInput, statusLabel);
+                }
+            });
+
+            // Возвращаем фокус на новое поле
+            newInput.focus();
+        }
+
+        // 2. Функция обработки сканирования
+        function handleScan(inputField, statusLabel) {
+            const code = inputField.value;
+            if (!code) return;
+
+            const formData = new FormData();
+            formData.append('quick_code', code);
+            const csrfToken = document.querySelector('[name=csrfmiddlewaretoken]').value;
+            formData.append('csrfmiddlewaretoken', csrfToken);
+
+            statusLabel.textContent = "Обработка...";
+            statusLabel.style.color = 'yellow';
+
+            fetch(window.location.href, {
+                method: 'POST',
+                body: formData,
+                headers: { 'X-Requested-With': 'XMLHttpRequest' }
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.status === 'success') {
+                    statusLabel.textContent = data.message;
+                    statusLabel.style.color = '#34d399';
+                    inputField.value = '';
+
+                    // ЗАПУСКАЕМ ОБНОВЛЕНИЕ ТАБЛИЦЫ
+                    refreshTableContent();
+
+                } else {
+                    statusLabel.textContent = data.message;
+                    statusLabel.style.color = '#f87171';
+                    inputField.style.borderColor = '#f87171';
+                    setTimeout(() => { inputField.style.borderColor = '#3b82f6'; }, 2000);
+                    inputField.value = '';
+                }
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                statusLabel.textContent = "Ошибка сети";
+            });
+        }
+
+        // 3. Функция обновления контента таблицы
+        function refreshTableContent() {
+            fetch(window.location.href)
+                .then(response => response.text())
+                .then(html => {
+                    const parser = new DOMParser();
+                    const doc = parser.parseFromString(html, "text/html");
+
+                    // Находим блок результата (там где таблица и НАШ сканер)
+                    const newContent = doc.querySelector('#result_list'); // В Django это обычно div с id или form
+
+                    // Если у нас блок results, заменяем его содержимое
+                    // ВАЖНО: Мы заменяем ВЕСЬ блок result_list, включая наш сканер.
+                    // Поэтому сканер "перерисуется" заново.
+                    const currentContent = document.querySelector('#result_list') || document.querySelector('.results');
+                    const newTableContent = doc.querySelector('#result_list') || doc.querySelector('.results');
+
+                    if (currentContent && newTableContent) {
+                         // Подменяем HTML
+                        currentContent.innerHTML = newTableContent.innerHTML;
+
+                        // САМОЕ ГЛАВНОЕ:
+                        // Так как мы заменили HTML, старый сканер умер.
+                        // Мы должны снова запустить инициализацию!
+                        initScannerLogic();
+
+                        // Восстанавливаем статус (так как он сбросился при обновлении HTML)
+                        setTimeout(() => {
+                             const status = document.getElementById('scan-status');
+                             if(status) {
+                                 status.textContent = "✅ Таблица обновлена";
+                                 status.style.color = '#34d399';
+                             }
+                        }, 100);
+                    }
+                })
+                .catch(err => console.log(err));
+        }
+
+        // Запуск при первой загрузке
+        initScannerLogic();
+    });
+    </script>
+
+    {{ block.super }}
+
+{% endblock %}
